@@ -541,12 +541,94 @@ const chainContexts = [
   { name: 'Manual: Release', kind: 'branch', branch: 'main', cause: 'user', params: { BUILD_TYPE: 'Release' } },
 ];
 
+const plugins = `@Library('acme-pipeline-lib@v3') _
+
+import groovy.json.JsonOutput
+
+// Plugins, a shared library and cloud credentials the simulator does not have:
+// each one is detected and mocked on the fly (see "Mocked on the fly" in the run).
+pipeline {
+    agent any
+    options { timeout(time: 30, unit: 'MINUTES') }
+
+    stages {
+        stage('Version') {
+            steps {
+                script {
+                    def pkg = readJSON file: 'package.json'
+                    env.SHORT_SHA = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
+                    env.VERSION = "\${pkg.version}-\${env.SHORT_SHA}"
+                    def commits = sh(script: 'git rev-list --count HEAD', returnStdout: true).trim().toInteger()
+                    echo "Version \${env.VERSION} (\${commits} commits)"
+                }
+            }
+        }
+        stage('Build') {
+            steps {
+                configFileProvider([configFile(fileId: 'npmrc', variable: 'NPMRC')]) {
+                    sh 'npm ci --userconfig $NPMRC && npm run build'
+                }
+            }
+        }
+        stage('Scan') {
+            steps {
+                script {
+                    def report = nexusPolicyEvaluation(iqApplication: 'shop-web', iqStage: 'build')
+                    if (report.policyAlerts.size() > 0) {
+                        unstable "\${report.policyAlerts.size()} policy alerts"
+                    }
+                }
+                dependencyCheck odcInstallation: 'odc', additionalArguments: '--format XML'
+            }
+        }
+        stage('Publish') {
+            when { branch 'main' }
+            steps {
+                withCredentials([aws(credentialsId: 'aws-ci', accessKeyVariable: 'AWS_ACCESS_KEY_ID', secretKeyVariable: 'AWS_SECRET_ACCESS_KEY')]) {
+                    script {
+                        def account = sh(script: 'aws sts get-caller-identity --query Account --output text', returnStdout: true).trim()
+                        sh "docker build -t \${account}.dkr.ecr.eu-west-1.amazonaws.com/shop-web:\${env.VERSION} ."
+                        ecrLogin(registryIds: [account])
+                    }
+                }
+                rtUpload serverId: 'artifactory', spec: JsonOutput.toJson([files: [[pattern: 'dist/*.tgz', target: 'npm-local/']]])
+            }
+        }
+        stage('Deploy') {
+            when { branch 'main' }
+            steps {
+                withVault(vaultSecrets: [[path: 'secret/shop/staging', secretValues: [[envVar: 'DB_PASSWORD', vaultKey: 'db']]]]) {
+                    script {
+                        // vars/deployTo.groovy and vars/notify.groovy in the shared library
+                        deployTo env: 'staging', version: env.VERSION
+                        def health = sh(script: "curl -s -o /dev/null -w '%{http_code}' https://staging.shop.example.com/health", returnStdout: true).trim()
+                        if (health != '200') { error "Staging is unhealthy: HTTP \${health}" }
+                        notify.slack(channel: '#releases', message: "shop-web \${env.VERSION} is on staging")
+                    }
+                }
+            }
+        }
+    }
+    post {
+        always { jiraSendBuildInfo site: 'acme.atlassian.net' }
+    }
+}`;
+
+const pluginsContexts = [
+  { name: 'Push to main', kind: 'branch', branch: 'main', changedFiles: ['src/App.tsx'] },
+  { name: 'Policy alerts', kind: 'branch', branch: 'main', mocks: [{ match: 'nexusPolicyEvaluation', exitCode: 0, stdout: '{"policyAlerts": [{"policy": "Security-High"}], "applicationCompositionReportUrl": "https://iq/report/1"}' }] },
+  { name: 'Staging unhealthy', kind: 'branch', branch: 'main', mocks: [{ match: '%{http_code}', exitCode: 0, stdout: '503' }] },
+  { name: 'Library deploy fails', kind: 'branch', branch: 'main', mocks: [{ match: 'deployTo', exitCode: 1, stdout: 'helm: release shop-web failed: timed out waiting for the condition' }] },
+  { name: 'Feature branch', kind: 'branch', branch: 'feature/cart', changedFiles: ['src/Cart.tsx'] },
+];
+
 export const EXAMPLES = [
   { id: 'multibranch', title: 'Build, test, deploy (multibranch)', blurb: 'Push, PR, tag and nightly builds of one multibranch pipeline: parallel tests, a Docker image, and deploys gated by when.', tag: 'Declarative', hue: '#7c93ff', source: multibranch, contexts: null },
   { id: 'monorepo', title: 'Monorepo: changeset and changelog', blurb: 'Build only what changed: changeset, changelog and beforeAgent, including the first build of a branch, which has no changeset.', tag: 'Declarative', hue: '#3fcf8e', source: monorepo, contexts: monorepoContexts },
   { id: 'matrix', title: 'Matrix build with excludes', blurb: 'Six platform × JDK cells minus an exclude, a per-cell when, and a Windows-only smoke test that fails.', tag: 'Matrix', hue: '#5aa9ff', source: matrix, contexts: matrixContexts },
   { id: 'params', title: 'Parameters, retry, triggeredBy', blurb: "Build parameters, triggeredBy 'TimerTrigger', a stage retry that recovers from a flaky test, and input validation that fails the build.", tag: 'Parameters', hue: '#f5b041', source: params, contexts: paramsContexts },
   { id: 'chain', title: 'Pre-release: one pipeline starts another', blurb: 'A BUILD_TYPE parameter decides: main builds, then starts the prerelease branch, which hands the release candidate to a separate deploy job.', tag: 'Downstream', hue: '#2dd4bf', source: chain, jobs: [{ name: 'deploy-staging', source: deployStaging }], contexts: chainContexts },
+  { id: 'plugins', title: 'Plugins, shared library, cloud credentials', blurb: 'Nexus, Artifactory, Vault, AWS and a shared library the simulator has never seen: each is detected and mocked on the fly, and a mock rule turns any of them into a failure.', tag: 'Auto-mocks', hue: '#f472b6', source: plugins, contexts: pluginsContexts },
   { id: 'scripted', title: 'Scripted pipeline (node / if / loops)', blurb: 'node, if/else, try/catch and a loop of stages. A stage that never ran says which if was false.', tag: 'Scripted', hue: '#c58bff', source: scripted, contexts: scriptedContexts },
   { id: 'secrets', title: 'Credentials and input', blurb: 'credentials() and withCredentials: the Groovy-interpolation warning Jenkins prints, and an input step that holds an executor.', tag: 'Security', hue: '#ff6b6b', source: secrets, contexts: null },
   { id: 'mistakes', title: 'Common mistakes (syntax checks)', blurb: 'The errors Jenkins rejects most often, each with the message the validator prints and a hint on how to fix it.', tag: 'Syntax checks', hue: '#9ba1aa', source: mistakes, contexts: null },

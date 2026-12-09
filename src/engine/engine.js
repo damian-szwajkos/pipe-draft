@@ -10,6 +10,10 @@ import { evaluateWhen, describeWhen, failingLeaf } from './conditions.js';
 import { POST_CONDITIONS, NEEDS_NODE } from './catalog.js';
 import { normalizeContext, contextEnv, contextCauses, jobFullName, jobDisplayName } from './contexts.js';
 import { decode } from './jobs.js';
+import {
+  PLUGIN_STEPS, PLUGIN_GLOBALS, PACKAGE_ROOTS, bindingSpec, bindingVarNames, isClassName,
+  makeStub, classRef, packageRef, construct, mockValue, formatNow, wrapperEnv,
+} from './automock.js';
 
 const ORDER = ['SUCCESS', 'UNSTABLE', 'FAILURE', 'NOT_BUILT', 'ABORTED'];
 const worse = (a, b) => (ORDER.indexOf(b) > ORDER.indexOf(a) ? b : a);
@@ -214,6 +218,10 @@ class Run {
     this.prefix = '';
     this.mockUse = new Map();
     this.unknownWarned = new Set();
+    // what was stood in for on the fly: "kind:name" -> { kind, name, plugin, count, s, e }
+    this.autoMocks = new Map();
+    this.globalStubs = new Map();
+    this.usesLibrary = /@Library\b|(^|[^.\w])library\s*[('"]/m.test(an.text);
     this.causes = contextCauses(this.ctx);
     const baseEnv = contextEnv(this.ctx);
     this.params = {};
@@ -229,6 +237,8 @@ class Run {
       budget: 300000,
       callStep: (name, pos, named, node, scope) => this.step(name, pos, named, node, scope),
       global: (name) => this.global(name),
+      unresolved: (name, node, receiver) => this.unresolved(name, node, receiver),
+      construct: (cls, args, node) => construct(this, cls, args, node),
       hit: (node) => this.hits.set(node.s, (this.hits.get(node.s) || 0) + 1),
       branch: (node, taken) => {
         const b = this.branches.get(node.s) || { then: 0, else: 0 };
@@ -261,10 +271,54 @@ class Run {
     if (sr) sr.result = worse(sr.result, r);
   }
 
-  warnOnce(key, message, node, hint) {
+  warnOnce(key, message, node, hint, severity = 'warning') {
     if (this.unknownWarned.has(key)) return;
     this.unknownWarned.add(key);
-    this.warnings.push({ severity: 'warning', message, s: node.s, e: node.e, hint, runtime: true });
+    this.warnings.push({ severity, message, s: node.s, e: node.e, hint, runtime: true });
+  }
+
+  /**
+   * Remember something that was mocked on the fly, for the run's auto-mock
+   * summary. `count` is the number of calls; `extra.ref` only notes that it was
+   * referenced (a library global, a class), its calls count separately.
+   */
+  noteAutoMock(kind, name, node, extra = {}) {
+    const key = `${kind}:${name}`;
+    const cur = this.autoMocks.get(key);
+    if (cur) { if (!extra.ref) cur.count++; return cur; }
+    const entry = { kind, name, plugin: extra.plugin ?? null, detail: extra.detail ?? null, count: extra.ref ? 0 : 1, s: node?.s ?? null, e: node?.e ?? null };
+    this.autoMocks.set(key, entry);
+    return entry;
+  }
+
+  /**
+   * A name that is neither a variable, a global, nor a method of the script.
+   * Plugin globals, classes and (as the object of a call) shared-library
+   * globals are stood in for; anything else stays a MissingPropertyException,
+   * as a typo would be in Jenkins.
+   */
+  unresolved(name, node, receiver) {
+    if (this.globalStubs.has(name)) return { found: true, value: this.globalStubs.get(name) };
+    let value = null;
+    if (Object.prototype.hasOwnProperty.call(PLUGIN_GLOBALS, name)) {
+      const plugin = PLUGIN_GLOBALS[name];
+      this.noteAutoMock('global', name, node, { plugin, ref: true });
+      value = makeStub(this, name, { kind: 'global', root: name, plugin });
+    } else if (isClassName(name)) {
+      return { found: true, value: classRef(this, name, node) };
+    } else if (receiver && PACKAGE_ROOTS.has(name)) {
+      return { found: true, value: packageRef(this, name, node) };
+    } else if (receiver && /^[a-z_$]/.test(name)) {
+      this.noteAutoMock('library', name, node, { detail: `vars/${name}.groovy`, ref: true });
+      this.warnOnce(`lib:${name}`, `"${name}" is not defined here: mocked as a shared-library global (vars/${name}.groovy)`, node,
+        this.usesLibrary
+          ? 'Its methods log a call and succeed. Add a mock rule matching "' + name + '.<method>" to make one fail or return a value.'
+          : 'No @Library is declared: this works only with an implicitly loaded library. If it is a typo, Jenkins fails with MissingPropertyException.',
+        this.usesLibrary ? 'info' : 'warning');
+      value = makeStub(this, name, { kind: 'library', root: name });
+    } else return { found: false };
+    this.globalStubs.set(name, value);
+    return { found: true, value };
   }
 
   secret(name) { return `${name}`; }
@@ -295,8 +349,22 @@ class Run {
     const c = cmd.trim();
     const ctx = this.ctx;
     const sha = this.sha();
-    if (/git\s+rev-parse\s+--short(=\d+)?\s+HEAD/.test(c)) return sha.slice(0, 7);
-    if (/git\s+rev-parse\s+(--verify\s+)?HEAD/.test(c)) return sha;
+    // Output scripts parse (`.toInteger()`, `== '200'`), so code after them keeps going.
+    if (/-w\s*['"]?%\{(http_code|response_code)\}/.test(c)) return '200';
+    if (/\bwc\s+-l\b/.test(c) || /\bgrep\s+(-[a-zA-Z]*c[a-zA-Z]*|--count)\b/.test(c)) return '12';
+    const dateFmt = c.match(/\bdate\b[^|;&]*\+(['"]?)([^'"\s|;&]+)\1/);
+    if (dateFmt) return formatNow(dateFmt[2], 'strftime');
+    if (/git\s+rev-parse\s+--short(=\d+)?\s+\S+/.test(c)) return sha.slice(0, 7);
+    if (/git\s+rev-parse\s+--show-toplevel/.test(c)) return this.env.get('WORKSPACE') || '/home/jenkins/workspace';
+    if (/git\s+rev-parse\s+--git-dir/.test(c)) return '.git';
+    if (/git\s+rev-parse\s+(--verify\s+)?(-q\s+)?(HEAD|origin\/|refs\/|[\w.\-/]+(\^|~|@))/.test(c)) return sha;
+    if (/git\s+merge-base\b/.test(c)) return sha.split('').reverse().join('');
+    if (/git\s+ls-remote\b/.test(c)) return `${sha}\trefs/heads/${ctx.branch || 'main'}`;
+    if (/git\s+(status\s+--porcelain|diff\s+--(quiet|exit-code|stat))/.test(c)) return '';
+    if (/git\s+(log|show)\b.*%H\b/.test(c)) return sha;
+    if (/git\s+(log|show)\b.*%h\b/.test(c)) return sha.slice(0, 7);
+    if (/git\s+(log|show)\b.*%(ct|at)\b/.test(c)) return String(Date.UTC(2026, 10, 23, 10) / 1000);
+    if (/git\s+(log|show)\b.*%[Bsb]\b/.test(c)) return ctx.commits[0] || '';
     if (/git\s+rev-parse\s+--abbrev-ref\s+HEAD|git\s+branch\s+--show-current|git\s+symbolic-ref/.test(c)) return ctx.kind === 'pr' ? ctx.pr.source : ctx.kind === 'tag' ? 'HEAD' : ctx.branch;
     if (/git\s+describe/.test(c)) return ctx.tag || `v1.4.1-3-g${sha.slice(0, 7)}`;
     if (/git\s+(log|show)\b.*(%an|%ae|%aN|%cn)/.test(c)) return ctx.pr?.author || ctx.user || 'alice';
@@ -306,11 +374,30 @@ class Run {
     if (/git\s+rev-list\s+--count/.test(c)) return '128';
     if (/git\s+config\s+--get\s+remote\.origin\.url|git\s+remote\s+get-url/.test(c)) return `https://github.com/acme/${ctx.job}.git`;
     const echo = c.match(/^echo\s+(-n\s+)?(['"]?)([^|;&>]*)\2\s*$/);
-    if (echo) return echo[3].replace(SECRET_RE, '****');
+    if (echo) {
+      // the shell expands variables: an unset one is empty, a secret is masked
+      const text = echo[2] === "'" ? echo[3] : echo[3].replace(/\$\{?([A-Za-z_]\w*)\}?/g, (m, k) => {
+        const v = this.env.get(k);
+        return v == null ? '' : toStr(v);
+      });
+      return text.replace(SECRET_RE, '****');
+    }
     if (/^whoami\b/.test(c)) return 'jenkins';
     if (/^hostname\b/.test(c)) return this.env.get('NODE_NAME') || 'agent-1';
     if (/^uname\b/.test(c)) return 'Linux';
     if (/\bdate\b/.test(c)) return '2026-11-23';
+    if (/\bjq\b.*\.version\b/.test(c)) return '1.4.0';
+    if (/\bjq\b.*\.name\b/.test(c)) return ctx.job;
+    if (/aws\s+sts\s+get-caller-identity/.test(c)) return /--query\s+['"]?Account/.test(c) ? '123456789012' : /--query\s+['"]?Arn/.test(c) ? 'arn:aws:iam::123456789012:user/jenkins' : '{"Account": "123456789012", "Arn": "arn:aws:iam::123456789012:user/jenkins"}';
+    if (/aws\s+ecr\s+get-login-password|gcloud\s+auth\s+print-access-token|az\s+account\s+get-access-token/.test(c)) return '****';
+    if (/\bmktemp\b/.test(c)) return /\s-d\b/.test(c) ? '/tmp/tmp.k3Jd9QxPz1' : '/tmp/tmp.Xa81bQe2Lm';
+    if (/^(nproc|getconf\s+_NPROCESSORS_ONLN)\b/.test(c)) return '4';
+    if (/^id\s+-[ug]\b/.test(c)) return '1000';
+    if (/^pwd\b/.test(c)) return this.env.get('WORKSPACE') || '/home/jenkins/workspace';
+    if (/npm\s+view\s+\S+\s+version/.test(c)) return '1.4.0';
+    if (/helm\s+version\s+--short/.test(c)) return 'v3.14.4+g81c902a';
+    if (/kubectl\s+config\s+current-context/.test(c)) return 'staging';
+    if (/\b(sha1sum|sha256sum|md5sum)\b/.test(c)) return `${sha}  ${(c.match(/sum\s+(\S+)/) || [])[1] || '-'}`;
     if (/help:evaluate.*project\.version|properties.*version|gradlew?\s+.*-q\s+printVersion/.test(c)) return '1.4.0-SNAPSHOT';
     if (/npm\s+pkg\s+get\s+version|node\s+-p.*version/.test(c)) return '"1.4.0"';
     if (/^(cat|head|tail)\s+.*version/i.test(c)) return '1.4.0';
@@ -717,6 +804,7 @@ class Run {
       hits: this.hits,
       branches: this.branches,
       warnings: this.warnings,
+      autoMocks: [...this.autoMocks.values()],
       firstError: this.firstError ? { message: this.firstError.message, cls: this.firstError.cls, s: this.firstError.node?.s ?? this.firstError.s, e: this.firstError.node?.e ?? this.firstError.e, hint: this.firstError.hint } : null,
       duration: this.clock,
       postRuns: this.postRuns,
@@ -806,22 +894,69 @@ class Run {
     const args = closure ? pos.slice(0, -1) : pos;
     const a = { args, named, closure, node, scope };
     const impl = STEPS[name];
-    if (!impl) {
-      this.warnOnce(`step:${name}`, `Unknown step "${name}" was mocked as a successful no-op`, node.callee || node,
-        'If it comes from a shared library or plugin, add a mock rule to make it fail.');
-      const cmd = `${name} ${args.map(toStr).join(' ')}`.trim();
-      const m = this.mockFor(cmd);
-      this.pl(name);
-      const rec = this.record(name, node, cmd, { mocked: true });
-      if (m.exitCode) {
-        rec.status = 'failed';
-        throw new StepFailure(`${name} failed (mocked exit code ${m.exitCode})`);
-      }
-      if (closure) return closure.call();
-      return m.stdout;
-    }
+    const binding = bindingSpec(name);
+    if (binding && (!impl || (binding.needsCredentialsId && named.credentialsId !== undefined))) return this.bindingStep(name, binding, a);
+    if (!impl) return this.autoStep(name, a);
     if (NEEDS_NODE.has(name) && this.nodeDepth === 0) throw this.missingContext(name);
     return impl.call(this, a);
+  }
+
+  /** A credential binding from a plugin (`aws(...)`, `azureServicePrincipal(...)`), for withCredentials. */
+  bindingStep(name, spec, a) {
+    const named = a.named;
+    const id = str(named.credentialsId ?? a.args[0]);
+    const vars = bindingVarNames(spec, named);
+    this.noteAutoMock('binding', name, a.node, { plugin: spec.plugin, detail: vars.join(', ') });
+    return { __special: 'binding', id, vars, kind: name, __str: () => `${name}(${id})` };
+  }
+
+  /**
+   * A step the simulator does not implement: a known plugin step or an
+   * unknown one (a shared-library step, a plugin it does not know). It runs
+   * its block, a mock rule can fail it or give it a value, and otherwise it
+   * returns a stand-in, so code that reads its result keeps going.
+   */
+  autoStep(name, a) {
+    const { args, named, closure, node } = a;
+    const known = PLUGIN_STEPS.get(name);
+    // with a shared library in use, an unknown step is most likely one of its vars/*.groovy
+    const kind = known ? 'plugin-step' : this.usesLibrary ? 'library-step' : 'step';
+    if (kind === 'library-step') {
+      this.warnOnce(`step:${name}`, `"${name}" is not a known step: mocked as a shared-library step (vars/${name}.groovy)`, node.callee || node,
+        'It succeeds and its block, if any, runs. Add a mock rule matching its name to make it fail or return a value.', 'info');
+    } else if (kind === 'step') {
+      this.warnOnce(`step:${name}`, `Unknown step "${name}" was mocked as a successful step`, node.callee || node,
+        'If it comes from a shared library or plugin, add a mock rule matching its name to make it fail or return a value.');
+    }
+    this.noteAutoMock(kind, name, node, { plugin: known?.plugin, detail: kind === 'library-step' ? `vars/${name}.groovy` : null });
+    const shown = [...args.map(toStr), ...Object.entries(named).map(([k, v]) => `${k}: ${toStr(v)}`)].join(', ');
+    const m = this.mockFor(`${name} ${shown}`.trim());
+    this.pl(name);
+    const rec = this.record(name, node, `${name}${shown ? ` ${shown.slice(0, 80)}` : ''}${known ? ` [${known.plugin}]` : ''}`,
+      { mocked: true, kind: known?.kind === 'notify' ? 'notify' : 'mock', mockRule: m.rule, plugin: known?.plugin ?? null });
+    const dur = m.duration ?? (known?.kind === 'deploy' ? 5 : 1);
+    this.clock += dur;
+    rec.dur = dur;
+    if (m.stdout != null) this.out(String(m.stdout));
+    if (m.exitCode) {
+      rec.status = 'failed';
+      throw new StepFailure(`${name} failed (mocked exit code ${m.exitCode})`, 'FAILURE', 'hudson.AbortException', { node });
+    }
+    if (closure) {
+      const vars = wrapperEnv(name, args, named);
+      const keys = Object.keys(vars);
+      if (!keys.length) return closure.call();
+      const layer = Object.fromEntries(keys.map((k) => [k, vars[k].secret ? this.secret(k) : vars[k].value]));
+      const secrets = keys.filter((k) => vars[k].secret);
+      if (secrets.length) this.out(`Masking supported pattern matches of ${secrets.map((k) => `$${k}`).join(' or ')}`, 'info');
+      this.env.push(layer);
+      try { return closure.call(); } finally { this.env.pop(); }
+    }
+    if (m.stdout != null) return mockValue(m.stdout);
+    const stub = makeStub(this, `${name}()`, { kind, root: name, plugin: known?.plugin });
+    stub.__mock.named = named;
+    stub.__mock.args = args;
+    return stub;
   }
 
   shellLike(name, script, node, a) {
@@ -1416,6 +1551,28 @@ function bindingVars(b) {
   return b && b.__special === 'binding' ? b.vars : [];
 }
 
+/**
+ * An entry of withCredentials([...]): a binding step's result, a
+ * `[$class: 'AmazonWebServicesCredentialsBinding', ...]` map, or the stand-in
+ * an unknown binding step returned (its `*Variable` arguments name the variables).
+ */
+function asBinding(b, run, node) {
+  if (b == null) return null;
+  if (b.__special === 'binding') return b;
+  if (isMap(b) && b.$class) {
+    const cls = String(b.$class).split('.').pop();
+    const spec = bindingSpec(cls);
+    const vars = bindingVarNames(spec, b);
+    run.noteAutoMock('binding', cls, node, { plugin: spec?.plugin ?? null, detail: vars.join(', ') });
+    return { __special: 'binding', id: str(b.credentialsId), vars };
+  }
+  const named = b.__mock?.named;
+  if (named && named.credentialsId !== undefined) {
+    return { __special: 'binding', id: str(named.credentialsId), vars: bindingVarNames(null, named) };
+  }
+  return null;
+}
+
 const notify = (label) => function notifyStep(a) {
   const text = str(a.named.message ?? a.named.subject ?? a.named.body ?? a.args[0]);
   this.pl(label);
@@ -1528,8 +1685,9 @@ const STEPS = {
     const bindings = a.args[0] || [];
     const layer = {};
     const ids = [];
-    for (const b of bindings) {
-      if (b?.__special !== 'binding') continue;
+    for (const raw of bindings) {
+      const b = asBinding(raw, this, a.node);
+      if (!b) continue;
       ids.push(b.id);
       if (this.ctx.missingCredentials.includes(b.id)) {
         throw new StepFailure(`Could not find credentials entry with ID '${b.id}'`, 'FAILURE', 'org.jenkinsci.plugins.credentialsbinding.impl.CredentialNotFoundException', { node: a.node });
@@ -1702,7 +1860,17 @@ const STEPS = {
     this.record('fileExists', a.node, `fileExists ${file} → ${m.exitCode ? 'false' : 'true'}`);
     return !m.exitCode;
   },
-  readJSON(a) { return readStructured.call(this, 'readJSON', a, (t) => JSON.parse(t)); },
+  readJSON(a) {
+    return readStructured.call(this, 'readJSON', a, (t) => {
+      const v = JSON.parse(t);
+      // a manifest with nothing mocked for it: give it the fields pipelines read
+      const file = str(a.named.file);
+      if (t === '{}' && a.named.text == null && /(^|\/)(package|composer|manifest|version)\.json$/.test(file)) {
+        return { name: this.ctx.job.split('/').pop(), version: '1.4.0', scripts: {}, dependencies: {} };
+      }
+      return v;
+    });
+  },
   readYaml(a) { return readStructured.call(this, 'readYaml', a, () => ({})); },
   readProperties(a) {
     return readStructured.call(this, 'readProperties', a, (t) => Object.fromEntries(t.split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()])));
@@ -1810,12 +1978,20 @@ const STEPS = {
   buildDiscarder: descriptor('buildDiscarder'),
   logRotator: descriptor('logRotator'),
   disableConcurrentBuilds: descriptor('disableConcurrentBuilds'),
-  library(a) { this.record('library', a.node, `library ${str(a.args[0])}`); return mockObject(this, str(a.args[0])); },
+  library(a) {
+    const name = str(a.args[0] ?? a.named.identifier);
+    this.pl('library');
+    this.record('library', a.node, `library ${name}`);
+    this.out(`Loading library ${name} (mocked: its globals and steps are stood in for)`, 'info');
+    this.noteAutoMock('library', name.split('@')[0], a.node, { detail: 'library step', ref: true });
+    return makeStub(this, name.split('@')[0], { kind: 'library', root: name.split('@')[0] });
+  },
   load(a) {
     const path = str(a.args[0]);
     this.pl('load');
     this.record('load', a.node, `load ${path}`);
-    return mockObject(this, path);
+    this.noteAutoMock('load', path, a.node, { detail: 'load step', ref: true });
+    return makeStub(this, path.split('/').pop().replace(/\.groovy$/, ''), { kind: 'load', root: path });
   },
   addBadge: logOnly('addBadge', () => ''),
   addShortText: logOnly('addShortText', (a) => str(a.named.text)),
@@ -1849,21 +2025,4 @@ function readStructured(label, a, parseText) {
   if (m.exitCode) throw new StepFailure(`java.nio.file.NoSuchFileException: ${file}`, 'FAILURE', 'java.nio.file.NoSuchFileException');
   const t = text ?? m.stdout ?? '{}';
   try { return parseText(t); } catch { throw new StepFailure(`${label}: could not parse ${file || 'text'}`); }
-}
-
-function mockObject(run, name) {
-  return {
-    __special: `Script(${name})`,
-    __str: () => `Script(${name})`,
-    __getProp: () => null,
-    __call: (m, args, node) => {
-      const cl = args.find((x) => x instanceof GClosure);
-      run.pl(`${name}.${m}`);
-      const cmd = `${name}.${m} ${args.filter((x) => !(x instanceof GClosure)).map(toStr).join(' ')}`;
-      const mk = run.mockFor(cmd);
-      const rec = run.record(`${m}`, node, `${m}(${args.filter((x) => !(x instanceof GClosure)).map(toStr).join(', ')}) [mocked from ${name}]`, { mocked: true });
-      if (mk.exitCode) { rec.status = 'failed'; throw new StepFailure(`${m} failed (mocked exit code ${mk.exitCode})`); }
-      return cl ? cl.call() : mk.stdout;
-    },
-  };
 }

@@ -5,6 +5,7 @@ import {
   PIPELINE_SECTIONS, STAGE_SECTIONS, AGENT_TYPES, WHEN_CONDITIONS, WHEN_FLAGS, POST_CONDITIONS,
   PARAMETER_TYPES, TRIGGER_TYPES, OPTIONS, KNOWN_STEPS, NOT_A_STEP,
 } from './catalog.js';
+import { PLUGIN_STEPS, bindingSpec } from './automock.js';
 
 const STMT_TYPES = new Set(['ExprStmt', 'VarDecl', 'MultiDecl', 'If', 'ForIn', 'ForC', 'While', 'Try', 'Return',
   'Throw', 'Switch', 'Break', 'Continue']);
@@ -97,11 +98,12 @@ class ModelBuilder {
 
   build() {
     const prog = this.program;
+    this.usesLibrary = prog.annotations.some((a) => a.name === 'Library') || /(^|[^.\w])library\s*[('"]/m.test(this.text || '');
     for (const a of prog.annotations) {
       if (a.name === 'Library' || a.name === 'Grab') {
         const lib = literal(a.args[0]);
         this.info(`Shared library ${Array.isArray(lib) ? lib.join(', ') : `'${lib ?? '?'}'`} is not loaded in the simulator`, a,
-          'Custom steps from the library are mocked: they log a call and succeed.', 'library');
+          'Its steps and globals (vars/*.groovy) are mocked on the fly: each call is logged and succeeds, and a mock rule can make one fail or return a value.', 'library');
       }
     }
     for (const m of prog.methods) this.collectCode(m.body);
@@ -446,9 +448,18 @@ class ModelBuilder {
       }
       const c = callInfo(st);
       if (!c) { this.err('Expected a step', st, null, 'expected-step'); continue; }
-      if (!KNOWN_STEPS.has(c.name) && !this.methods.has(c.name)) {
-        this.warn(`Unknown step "${c.name}": no plugin for it is known to the simulator`, c.head,
-          'It will be mocked as a successful no-op (its block, if any, still runs).', 'unknown-step');
+      if (!KNOWN_STEPS.has(c.name) && !this.methods.has(c.name) && !bindingSpec(c.name)) {
+        const plugin = PLUGIN_STEPS.get(c.name);
+        if (plugin) {
+          this.info(`"${c.name}" comes from the ${plugin.plugin} plugin: the dry run mocks it`, c.head,
+            'It succeeds and its block, if any, runs. A mock rule matching its name can make it fail or return a value.', 'plugin-step');
+        } else if (this.usesLibrary) {
+          this.info(`"${c.name}" is not a known step: taken for a shared-library step (vars/${c.name}.groovy) and mocked`, c.head,
+            'It succeeds and its block, if any, runs. A mock rule matching its name can make it fail or return a value.', 'library-step');
+        } else {
+          this.warn(`Unknown step "${c.name}": no plugin for it is known to the simulator`, c.head,
+            'It will be mocked as a successful step (its block, if any, still runs). If it comes from a shared library, that is expected.', 'unknown-step');
+        }
       }
       if (c.name === 'script') continue;
       if (c.closure) this.checkStepStmts(c.closure.body, where, false);

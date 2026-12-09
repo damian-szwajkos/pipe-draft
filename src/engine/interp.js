@@ -278,6 +278,7 @@ export class Interp {
     if (typeof v === 'string') return [...v];
     if (isMap(v)) return Object.entries(v).map(([key, value]) => ({ key, value, __entry: true }));
     if (typeof v === 'number') return Array.from({ length: v }, (_, i) => i);
+    if (v.__iter) return v.__iter();
     throw new GError('groovy.lang.MissingMethodException', `Cannot iterate over ${typeName(v)}`, { node });
   }
 
@@ -332,7 +333,7 @@ export class Interp {
       }
       case 'Closure': return new GClosure(n, scope, this);
       case 'Member': {
-        const obj = this.eval(n.object, scope);
+        const obj = this.evalReceiver(n.object, scope);
         if (obj == null && n.safe) return null;
         if (n.spread) return (obj || []).map((x) => this.getProp(x, n.prop, n));
         return this.getProp(obj, n.prop, n);
@@ -406,6 +407,12 @@ export class Interp {
     }
   }
 
+  /** The object of `x.prop` / `x.call()`: a bare unknown name there may be a library global or a class. */
+  evalReceiver(n, scope) {
+    if (n.type === 'Ident') { this.tick(n); return this.resolve(n.name, scope, n, true); }
+    return this.eval(n, scope);
+  }
+
   num(v, n) {
     if (typeof v === 'number') return v;
     if (typeof v === 'string' && v.trim() !== '' && !isNaN(Number(v))) {
@@ -434,15 +441,20 @@ export class Interp {
       sb.toString = () => sb.buf;
       return sb;
     }
+    const made = this.host.construct?.(n.cls, args, n);
+    if (made !== undefined) return made;
     throw new GError('org.codehaus.groovy.control.MultipleCompilationErrorsException', `unable to resolve class ${n.cls}`, { node: n });
   }
 
-  resolve(name, scope, n) {
+  /** `receiver`: the name is the object of a property or method access (`utils.deploy()`). */
+  resolve(name, scope, n, receiver = false) {
     const r = scope.lookup(name);
     if (r.found) return r.value;
     const g = this.host.global(name);
     if (g.found) return g.value;
     if (this.methods.has(name)) return new GClosure({ params: this.methods.get(name).params.map((p) => p.name), body: this.methods.get(name).body }, this.binding, this);
+    const u = this.host.unresolved?.(name, n, receiver);
+    if (u && u.found) return u.value;
     throw new GError('groovy.lang.MissingPropertyException', `No such property: ${name} for class: groovy.lang.Binding`, { node: n });
   }
 
@@ -582,7 +594,7 @@ export class Interp {
       return this.host.callStep(name, pos, named || {}, n, scope);
     }
     if (callee.type === 'Member') {
-      const obj = this.eval(callee.object, scope);
+      const obj = this.evalReceiver(callee.object, scope);
       if (obj == null && callee.safe) return null;
       const args = named ? [named, ...pos] : pos;
       if (callee.spread) return (obj || []).map((x) => this.callMethod(x, callee.prop, args, n));

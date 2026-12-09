@@ -172,7 +172,7 @@ class Parser {
         this.next();
         if (this.is('(') && !this.peek().nl) return this.parseMethodDecl(start, nameTok, top);
         let init = null;
-        if (this.eat('=')) init = this.parseExpr();
+        if (this.eat('=')) init = this.parseValue();
         const decl = this.node('VarDecl', start, { name: nameTok.v, init, nameS: nameTok.s, nameE: nameTok.e });
         this.endStatement();
         return decl;
@@ -189,7 +189,7 @@ class Parser {
           this.next();
           let arg = null;
           const n = this.peek();
-          if (!(n.t === 'eof' || n.nl || this.is('}') || this.is(';'))) arg = this.parseExpr();
+          if (!(n.t === 'eof' || n.nl || this.is('}') || this.is(';'))) arg = this.parseValue();
           const st = this.node('Return', t, { arg });
           this.endStatement();
           return st;
@@ -476,6 +476,9 @@ class Parser {
   // ---- expressions ----
   parseExpr() { return this.parseAssign(); }
 
+  /** The value of `def x = ...`, `x = ...`, `return ...`: may be a command call (`def p = readJSON file: 'p.json'`). */
+  parseValue() { return this.isCommandStart() ? this.parseCommand() : this.parseExpr(); }
+
   parseAssign() {
     const left = this.parseTernary();
     const t = this.peek();
@@ -484,7 +487,7 @@ class Parser {
         this.fail('Invalid assignment target: only variables, properties and indexes can be assigned', t);
       }
       this.next();
-      const value = this.parseAssign();
+      const value = t.v === '=' && this.isCommandStart() ? this.parseCommand() : this.parseAssign();
       return { type: 'Assign', op: t.v, target: left, value, s: left.s, e: value.e };
     }
     return left;

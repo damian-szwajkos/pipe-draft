@@ -781,7 +781,7 @@ function stepsTable(steps, A, path) {
     const open = ds && ds.run ? ` <button class="link-btn" data-focus="${esc(path ? `${path}.${s.ds}` : String(s.ds))}">open ${esc(ds.run.display)} #${ds.run.number} →</button>` : '';
     return `<tr class="${s.status}"><td class="sst ${s.status}">${stIcon[s.status] || ''}</td>
       <td class="sname"><button class="link-btn mono" data-reveal="${s.s}:${s.e}" title="Line ${line}">${esc(s.name)}</button></td>
-      <td class="slabel">${esc(s.label)}${s.mockRule != null ? `<span class="mock" title="Result from mock rule #${s.mockRule + 1}">mock</span>` : ''}${open}${s.caught ? `<div class="out">caught: ${esc(s.caught)}</div>` : ''}${out ? `<div class="out">${esc(out)}</div>` : ''}</td>
+      <td class="slabel">${esc(s.label)}${s.mockRule != null ? `<span class="mock" title="Result from mock rule #${s.mockRule + 1}">mock</span>` : ''}${s.mocked && s.mockRule == null ? `<span class="mock auto" title="Mocked on the fly${s.plugin ? ` (${esc(s.plugin)} plugin)` : ''}">auto</span>` : ''}${open}${s.caught ? `<div class="out">caught: ${esc(s.caught)}</div>` : ''}${out ? `<div class="out">${esc(out)}</div>` : ''}</td>
       <td class="sdur">${s.dur ? esc(fmtDur(s.dur)) : ''}</td></tr>`;
   }).join('')}</table>`;
 }
@@ -887,13 +887,37 @@ function overview(r, A, path) {
       <li>Click a stage to see <b>why</b> it ran or was skipped, the <code>when</code> conditions evaluated for this context, and the steps it ran.</li>
       <li>Switch contexts above, or open <b>Condition matrix</b> to compare every context at once. Set <b>Parameters</b> above for a manual build.</li>
       <li>A <code>build job:</code> step starts another pipeline: a branch of this one (<code>${esc(normalizeContext(ctx || {}).job)}/&lt;branch&gt;</code>) or a job you add with <b>+ Job</b>. It runs below this one.</li>
-      <li>Every command is mocked and succeeds. Edit a context (✎) and add a mock rule to make a command fail or return output.</li>
+      <li>Every command is mocked and succeeds. Plugin steps, credential bindings, shared-library calls and classes the simulator lacks are mocked on the fly (listed below). Edit a context (✎) and add a mock rule to make one fail or return output.</li>
     </ul>`}
+    ${autoMockSection(r)}
     ${env.length ? `<h4>Environment for this run</h4><dl class="kv">${env.map((k) => `<dt>${k}</dt><dd>${esc(r.env[k])}</dd>`).join('')}</dl>` : ''}
     ${P?.agent ? `<h4>Agent</h4><p class="mono">${esc(P.agent.type)}</p>` : ''}
     ${trig ? `<h4>Triggers</h4><ul class="help">${trig}</ul>` : ''}
     ${params ? `<h4>Parameters</h4><ul class="help">${params}</ul>` : ''}
     ${post}${ds}`;
+}
+
+const AUTO_KIND = {
+  'plugin-step': 'plugin step', 'library-step': 'library step', step: 'unknown step', binding: 'credential binding', library: 'library global',
+  load: 'loaded script', global: 'plugin global', class: 'class',
+};
+// what a mock rule has to match to reach it (null: nothing to match, e.g. a credential binding)
+const autoRuleMatch = (m) => (m.kind === 'binding' ? null : /step$/.test(m.kind) ? m.name : `${m.name}.`);
+
+/** The run's dependencies that were stood in for on the fly, with a shortcut to a mock rule for each. */
+function autoMockSection(r) {
+  const list = r?.autoMocks || [];
+  if (!list.length) return '';
+  const order = Object.keys(AUTO_KIND);
+  const rows = [...list].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || a.name.localeCompare(b.name)).map((m) => {
+    const name = m.s != null ? `<button class="link-btn mono" data-reveal="${m.s}:${m.e}" title="Show in editor">${esc(m.name)}</button>` : `<code>${esc(m.name)}</code>`;
+    const rule = autoRuleMatch(m);
+    const bits = [m.plugin ? `${esc(m.plugin)} plugin` : '', m.detail ? `<span class="mono">${esc(m.detail)}</span>` : '', m.count > 1 ? `${m.count}×` : ''].filter(Boolean).join(' · ');
+    return `<li><span class="auto-kind k-${esc(m.kind)}">${esc(AUTO_KIND[m.kind] || m.kind)}</span> ${name}${bits ? ` <span class="muted">${bits}</span>` : ''}${rule ? ` <button class="link-btn add-rule" data-mock-rule="${esc(rule)}" title="Add a mock rule for it to this context">+ rule</button>` : ''}</li>`;
+  }).join('');
+  return `<h4>Mocked on the fly <span class="muted count">${list.length}</span></h4>
+    <p class="muted small">Not part of Jenkins core, so the dry run stands in for them: each call is logged and succeeds, and code that reads a result gets a neutral value.</p>
+    <ul class="help auto-mocks">${rows}</ul>`;
 }
 
 function bindDetails(el, file) {
@@ -903,6 +927,10 @@ function bindDetails(el, file) {
     editor.reveal(s, e);
   }));
   el.querySelectorAll('[data-focus]').forEach((b) => b.addEventListener('click', () => { focusRun(b.dataset.focus); render(); }));
+  el.querySelectorAll('[data-mock-rule]').forEach((b) => b.addEventListener('click', () => {
+    const ctx = activeCtx();
+    if (ctx) openContextDialog(ctx, false, { addMock: { match: b.dataset.mockRule, exitCode: 1 } });
+  }));
 }
 
 function renderMatrix() {
@@ -1036,7 +1064,7 @@ function renderLog() {
 
 // ------------------------------------------------------------------ context dialog
 
-function openContextDialog(ctx, isNew) {
+function openContextDialog(ctx, isNew, { addMock = null } = {}) {
   const dlg = $('#ctx-dialog');
   const form = $('#ctx-form');
   const c = normalizeContext(ctx);
@@ -1091,7 +1119,8 @@ function openContextDialog(ctx, isNew) {
       ${params.length ? `<fieldset><legend>Parameters</legend><div class="row">${params.map(paramField).join('')}</div></fieldset>` : ''}
       <fieldset><legend>Mock rules</legend>
         <p class="note">Every command succeeds by default, and git commands return plausible output. A rule matches the command text of <code>sh</code>/<code>bat</code>,
-          or <code>junit …</code>, <code>build job</code>, <code>httpRequest GET url</code>, <code>readFile path</code>. In <code>junit</code> the exit code is the number of failed tests.
+          or <code>junit …</code>, <code>build job</code>, <code>httpRequest GET url</code>, <code>readFile path</code>, a plugin step (<code>rtUpload</code>),
+          or a library or class call (<code>utils.deploy prod</code>). Exit code 0 with stdout gives that call a value; JSON stdout becomes a map or list. In <code>junit</code> the exit code is the number of failed tests.
           Rules also apply to the builds this one starts; a <code>build job</code> rule replaces that build with a mock.</p>
         <div class="mocks">
           <div class="mock-row mock-head"><span>Command matches</span><span>Exit code</span><span>stdout</span><span>First N</span><span></span></div>
@@ -1145,6 +1174,14 @@ function openContextDialog(ctx, isNew) {
     contextsChanged();
   };
   dlg.showModal();
+  if (addMock) {
+    const rows = form.querySelector('[data-mocks]');
+    rows.insertAdjacentHTML('beforeend', mockRow(addMock));
+    const row = rows.lastElementChild;
+    row.scrollIntoView({ block: 'nearest' });
+    row.querySelector('[name="m-exit"]').focus();
+    row.querySelector('[name="m-exit"]').select();
+  }
 }
 
 function readForm(form, base) {

@@ -587,3 +587,16 @@ body.embed .layout { padding: 10px; gap: 10px 0; }
   .splitter, .fold-btn { display: none; }
   .layout.collapsed .editor-pane { display: flex; opacity: 1; }
 }
+
+/* ---------- dependencies mocked on the fly */
+.auto-mocks li { line-height: 1.7; }
+.auto-kind {
+  display: inline-block; font-size: 10.5px; padding: 0 6px; border-radius: 99px; border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--muted); vertical-align: 1px; white-space: nowrap;
+}
+.auto-kind.k-step { color: var(--warn); border-color: currentColor; background: transparent; }
+.auto-kind.k-binding { color: var(--accent); border-color: currentColor; background: transparent; }
+.add-rule { font-size: 12px; margin-left: 4px; }
+h4 .count { font-weight: 400; font-size: 12px; margin-left: 4px; }
+p.small { font-size: 12.5px; margin: -2px 0 6px; }
+.steps .mock.auto { color: var(--muted); }
