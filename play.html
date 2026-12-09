@@ -17,12 +17,17 @@
       <span class="name">PipeDraft</span>
       <span class="tag">Jenkins pipeline dry-run</span>
     </a>
+    <nav id="crumbs" class="crumbs" aria-label="Breadcrumb" hidden>
+      <a href="scenarios.html">Scenarios</a><span aria-hidden="true">/</span><span id="crumb-cur" class="crumb-cur"></span>
+    </nav>
     <div class="top-actions">
+      <a id="to-scenarios" class="btn ghost" href="scenarios.html">Scenarios</a>
       <label class="select-wrap">
         <span class="sr">Example</span>
         <select id="example"></select>
       </label>
       <button id="share" class="btn" type="button" title="Copy a link with this Jenkinsfile and its contexts">Share link</button>
+      <button id="check" class="btn primary" type="button" title="Simulate every build of the scenario's test and run its checks" hidden>Check my setup</button>
     </div>
   </header>
 
@@ -65,9 +70,11 @@
       <div id="params" class="params-bar" hidden></div>
       <div class="run-progress" id="run-progress" aria-hidden="true"><i></i></div>
       <div class="tabs" role="tablist">
+        <button class="tab" data-tab="brief" type="button" hidden>Brief</button>
         <button class="tab" data-tab="pipeline" type="button">Stages</button>
         <button class="tab" data-tab="matrix" type="button">Condition matrix</button>
         <button class="tab" data-tab="log" type="button">Console log</button>
+        <button class="tab" data-tab="review" type="button" hidden>Review <span id="review-badge" class="rbadge"></span></button>
         <div id="run-summary" class="run-summary"></div>
         <div class="run-ctl">
           <label class="autorun" title="Run again automatically after every change"><input type="checkbox" id="autorun"> Auto-run</label>
@@ -84,6 +91,8 @@
           <div id="details" class="details"></div>
         </div>
         <div id="tab-matrix" class="tab-panel"><div id="matrix" class="matrix-wrap"></div></div>
+        <div id="tab-brief" class="tab-panel"><div id="brief" class="brief"></div></div>
+        <div id="tab-review" class="tab-panel"><div id="review" class="review"></div></div>
         <div id="tab-log" class="tab-panel"><div id="log-chain" class="log-chain" hidden></div><pre id="log" class="log"></pre></div>
       </div>
     </section>
@@ -92,6 +101,8 @@
   <dialog id="ctx-dialog" class="dialog">
     <form id="ctx-form" method="dialog"></form>
   </dialog>
+
+  <dialog id="ref-dialog" class="dialog ref-dialog" aria-label="Reference solution"></dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 

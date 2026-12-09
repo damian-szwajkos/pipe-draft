@@ -1069,8 +1069,22 @@ class Run {
         this.out('Timeout has been exceeded', 'error');
         for (const sr of this.stages.values()) {
           if (sr.start != null && sr.start >= deadline && sr.status !== 'skipped') { sr.status = 'aborted'; sr.reason = 'aborted: the pipeline timeout had already expired'; }
+          else if (sr.start != null && sr.status !== 'skipped' && (sr.end == null || sr.end > deadline)) {
+            // still running when the timeout fired: Jenkins interrupts it there
+            sr.status = 'aborted';
+            sr.result = 'ABORTED';
+            sr.reason = `aborted by the pipeline timeout after ${fmtDur(deadline)}`;
+            sr.end = deadline;
+            if (sr.spans) sr.spans = sr.spans.filter(([s0]) => s0 < deadline).map(([s0, e0]) => [s0, Math.min(e0, deadline)]);
+          }
         }
-        for (const st of this.steps) if (st.t >= deadline) st.status = 'not-run';
+        for (const st of this.steps) {
+          if (st.t >= deadline) st.status = 'not-run';
+          else if (st.t + (st.dur || 0) > deadline) { st.status = 'failed'; st.dur = deadline - st.t; }
+        }
+        // the build ends at the deadline (post sections still run after it)
+        this.log = this.log.filter((l) => l.t <= deadline);
+        this.clock = deadline;
         this.fail(new StepFailure('Timeout has been exceeded', 'ABORTED', 'org.jenkinsci.plugins.workflow.steps.FlowInterruptedException'));
       }
     } catch (e) {

@@ -6,6 +6,9 @@ import { makeJobResolver, chainRuns, chainTotal, runAt } from '../engine/jobs.js
 import { EXAMPLES } from '../examples.js';
 import { createEditor } from './editor.js';
 import { createSplit } from './split.js';
+import { SCENARIO_BY_ID } from '../scenarios/index.js';
+import { testContexts } from '../practice.js';
+import { mountPractice, practiceSource } from './practice-ui.js';
 import { renderGraph, timedStatus } from './graph.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -57,6 +60,9 @@ let timer = null;
 const query = new URLSearchParams(location.search);
 const embed = query.has('embed');
 const exampleParam = query.get('example');
+// play.html?s=<id>: a practice scenario (its own Jenkinsfile and test builds; the sandbox's saved work is left alone)
+const scenario = embed ? null : SCENARIO_BY_ID[query.get('s')] || null;
+let practice = null;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 if (embed) document.body.classList.add('embed');
 
@@ -70,6 +76,7 @@ const readJobs = (list) => (Array.isArray(list) ? list : []).filter((j) => j && 
 
 function save() {
   if (embed) return;
+  if (scenario) { practice?.onSource(state.source); return; }
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify({
       source: state.source, jobs: state.jobs, exampleId: state.exampleId, pristine: state.pristine, pristineJobs: state.pristineJobs,
@@ -1396,7 +1403,46 @@ function start() {
   else render();
 }
 
+/** Open a practice scenario: its starter (or the learner's saved work), its test builds as contexts, the Brief tab. */
+function bootPractice() {
+  document.body.classList.add('practice');
+  document.title = `${scenario.title} · PipeDraft scenarios`;
+  $('#crumbs').hidden = false;
+  $('#crumb-cur').textContent = scenario.title;
+  $('#example').closest('.select-wrap').hidden = true;
+  $('#to-scenarios').hidden = true;
+  $('#check').hidden = false;
+  document.querySelectorAll('.tab[data-tab="brief"], .tab[data-tab="review"]').forEach((t) => { t.hidden = false; });
+  state.exampleId = '__scenario';
+  state.source = practiceSource(scenario);
+  state.pristine = scenario.starter;
+  state.jobs = readJobs((scenario.jobs || []).map((j) => ({ name: j.name, source: j.source })));
+  state.pristineJobs = jobsSnapshot();
+  state.file = 'main';
+  state.contexts = testContexts(scenario);
+  state.activeCtx = state.contexts[0].id;
+  state.tab = 'brief';
+  editor.setValue(state.source);
+  practice = mountPractice({
+    scenario,
+    getSource: () => state.source,
+    setSource(text) {
+      setFile('main');
+      state.source = text;
+      editor.setValue(text);
+      save();
+      sourceChanged();
+    },
+    toast,
+    showTab(name) { state.tab = name; render(); },
+    run: () => runAll(),
+  });
+  $('#check').addEventListener('click', () => practice.check());
+  start();
+}
+
 async function init() {
+  if (scenario) { bootPractice(); return; }
   if (location.hash.startsWith('#p=')) {
     try {
       const data = JSON.parse(await decompress(location.hash.slice(3)));

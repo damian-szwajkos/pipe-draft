@@ -1,5 +1,7 @@
 // Landing page (index.html): nav, scroll reveal, embedded playground, structure-check demo, example cards.
 import { EXAMPLES } from '../examples.js';
+import { SCENARIOS } from '../scenarios/index.js';
+import { cardHTML, loadProgress } from './catalog.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -122,4 +124,13 @@ initChrome();
 initStage();
 initFixDemo();
 initExamples();
+initPractice();
+
+// ---------------------------------------------------------------- practice scenarios (first six, with this browser's progress)
+function initPractice() {
+  const grid = document.getElementById('practiceGrid');
+  if (!grid) return;
+  const progress = loadProgress();
+  grid.innerHTML = SCENARIOS.slice(0, 6).map((s) => cardHTML(s, progress)).join('');
+}
 observeReveal(document);

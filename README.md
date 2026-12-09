@@ -30,6 +30,7 @@ Then open http://localhost:5188 for the landing page, or http://localhost:5188/p
   - **Classes:** `JsonOutput`, `JsonBuilder`, `UUID`, `java.time`, `SimpleDateFormat`, `URLEncoder`, `String.format`, `Integer.parseInt` and similar behave; other classes (`new com.acme.Client()`, `Jenkins.instance`, with a script-approval warning) are stood in for. Plugin globals such as `manager` (Groovy Postbuild) are too.
   - `def x = readJSON file: 'p.json'`, `def vars = checkout scm` and other command calls used as values parse.
 - **Engine.** Declarative semantics: the `when` evaluation order (`beforeOptions`/`beforeInput`/`beforeAgent`), "skipped due to earlier failure(s)", `skipStagesAfterUnstable`, parallel branches and `failFast`, matrix cells with excludes, stage `options { retry; timeout }`, `post` condition order and `changed`/`fixed`/`regression`, `catchError`, `warnError`, `unstable`, `input` and `credentials()`. Scripted pipelines run through the same interpreter (`node`, `stage`, `parallel`, if/for/try, methods), and each stage that never ran says why (for example "if (…) was false").
+- **Practice scenarios.** `scenarios.html` lists exercises based on real pipeline problems: a PR that deploys to production, releases from tags, leaked secrets, flaky tests, hung builds, a monorepo, slow sequential tests and a downstream hand-off. Each opens in the playground (`play.html?s=<id>`) with a brief, a starter Jenkinsfile and a test: a set of builds (push, PR, tag, failing test, manual run) that are also the run contexts. **Check my setup** simulates every build and runs the scenario's checks (requirements, bonus, anti-patterns) for a score; hints, a reference solution and progress (in this browser) as in KubeDraft.
 - **Views.** A stage graph, details for each stage (its conditions, the `when` tree evaluated for this context, evaluation order, steps, post), a condition matrix of stages × contexts, a Jenkins-style console log, and line coverage in the editor gutter.
 
 ## Layout
@@ -47,6 +48,8 @@ Then open http://localhost:5188 for the landing page, or http://localhost:5188/p
 | `play.html`, `styles.css`, `src/ui/` | Playground: editor, SVG stage graph with playback, app wiring (`?example=<id>` opens an example, `?embed=1` is used by the landing page) |
 | `index.html`, `site.css`, `src/site/landing.js` | Landing page (shares its look with KubeDraft) |
 | `src/examples.js` | Example Jenkinsfiles with their own contexts |
+| `src/practice.js`, `src/scenarios/`, `src/concepts.js` | Practice scenarios: the scenario format, the test runner and the check context, scoring and progress; one file per scenario; the concept glossary |
+| `scenarios.html`, `src/site/catalog.js`, `src/ui/practice-ui.js` | Scenario catalog (search, level and industry filters) and practice mode in the playground (Brief and Review tabs, hints, reference) |
 
 ## Limits
 
