@@ -2,6 +2,7 @@
 // the scenario card, industry icons and progress. Same look and behaviour as KubeDraft's catalog.
 import { SCENARIOS } from '../scenarios/index.js';
 import { CONCEPTS } from '../concepts.js';
+import { pathStatus } from './path-progress.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const svg = (body, cls = 'ico') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
@@ -178,10 +179,21 @@ function initCatalog(grid) {
     statBar.parentElement.setAttribute('aria-valuenow', String(done));
     statBar.parentElement.setAttribute('aria-valuemax', String(SCENARIOS.length));
   }
-  const refresh = () => { progress = loadProgress(); applyStatuses(grid, progress); renderStat(); };
+  function renderPathStrip() {
+    const el = $('#catPath');
+    if (!el) return;
+    const st = pathStatus();
+    const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
+    el.innerHTML = `<span class="eyebrow">Learning path</span><span class="bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="grow">${st.done
+      ? `<b>${st.done}/${st.total}</b> steps done${st.next ? ` · next: ${esc(st.next.info.title)}` : ''}`
+      : 'Not sure where to start? Follow the topics and scenarios in order.'}</span><span class="link">${st.done ? 'Continue' : 'See the path'}${UI.arrow.replace('class="ico"', 'class="ico arr"')}</span>`;
+    el.hidden = false;
+  }
+  const refresh = () => { progress = loadProgress(); applyStatuses(grid, progress); renderStat(); renderPathStrip(); };
 
   render();
   renderStat();
+  renderPathStrip();
   // coming back from a scenario (bfcache), or progress changed in another tab
   addEventListener('pageshow', (e) => { if (e.persisted) refresh(); });
   addEventListener('storage', (e) => { if (e.key === 'pipedraft:progress') refresh(); });

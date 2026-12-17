@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Basics · PipeDraft</title>
+  <meta name="description" content="Jenkins pipelines in plain words: Jenkinsfiles, multibranch jobs, when conditions, credentials, post, retry, parallel stages and more, each with an example to try.">
+  <meta name="theme-color" content="#0a0b0d">
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="site.css">
+  <script>document.documentElement.classList.add('js')</script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="nav">
+    <div class="wrap">
+      <a class="brand" href="./" aria-label="PipeDraft home">
+        <svg class="logo pd-logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="4.5" cy="12" r="2.2"/><circle cx="19.5" cy="6.5" r="2.2"/><circle cx="19.5" cy="17.5" r="2.2"/><path d="M6.7 12h4.3M11 12c2.4 0 2.6-5.5 6.3-5.5M11 12c2.4 0 2.6 5.5 6.3 5.5"/></svg>
+        <span>PipeDraft</span>
+      </a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="path.html"><span class="txt">Learning path</span></a>
+        <a href="learn.html" aria-current="page"><span class="txt">Basics</span></a>
+        <a href="scenarios.html"><span class="txt">Scenarios</span></a>
+        <a href="play.html"><span class="txt">Playground</span></a>
+        <a class="gh" href="https://github.com/damian-szwajkos/pipe-draft" aria-label="PipeDraft on GitHub">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.540 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.230.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.020.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        </a>
+        <a class="btn sm primary" href="play.html">Open<span class="long">&nbsp;the playground</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="g-jump" id="gJump" aria-label="Jump to a topic"></div>
+
+  <div class="wrap g-layout">
+    <aside class="g-side" aria-label="Topics">
+      <nav id="gNav"></nav>
+    </aside>
+
+    <main id="main" class="g-main">
+      <header class="g-head">
+        <span class="eyebrow">Basics</span>
+        <h1>Jenkins pipelines, in plain words</h1>
+        <p>What a Jenkinsfile is made of, what each part is for, and the mistakes people make with it. Each topic has a small example and links to try it in the playground. No Jenkins needed.</p>
+        <div class="p-strip" id="gPath"></div>
+      </header>
+
+      <figure class="g-map" aria-labelledby="mapCap">
+        <figcaption id="mapCap"><b>How a change becomes a build.</b> Click any box to jump to it.</figcaption>
+        <svg viewBox="0 0 900 300" role="img" aria-label="Diagram: a push, pull request or tag reaches a multibranch job, which runs the Jenkinsfile on an agent. Each stage checks its when condition, runs its steps, and post sections run before the build gets its result. A build can start other jobs.">
+          <defs>
+            <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="m-ar"/></marker>
+          </defs>
+          <g class="m-flow">
+            <path d="M118 70H168" marker-end="url(#ar)"/>
+            <path d="M298 70H348" marker-end="url(#ar)"/>
+            <path d="M478 70H528" marker-end="url(#ar)"/>
+            <path d="M625 128V200" marker-end="url(#ar)"/>
+            <path d="M690 225H726" marker-end="url(#ar)"/>
+          </g>
+          <g class="m-ctl">
+            <path d="M413 92C413 170 330 225 300 225" marker-end="url(#ar)"/>
+            <path d="M556 128C556 190 520 225 480 225" marker-end="url(#ar)"/>
+          </g>
+          <g class="m-node"><rect x="6" y="48" width="112" height="44" rx="10"/><text x="62" y="75">Push · PR · Tag</text></g>
+          <a href="#multibranch"><g class="m-node m-link"><rect x="168" y="48" width="130" height="44" rx="10"/><text x="233" y="75">Multibranch job</text></g></a>
+          <a href="#jenkinsfile"><g class="m-node m-link"><rect x="348" y="48" width="130" height="44" rx="10"/><text x="413" y="75">Jenkinsfile</text></g></a>
+          <a href="#when"><g class="m-node m-link m-pods"><rect x="528" y="20" width="224" height="108" rx="12"/><text x="640" y="44" class="m-sub">Stages (when · steps)</text>
+            <rect x="546" y="58" width="56" height="52" rx="8" class="m-pod"/><rect x="612" y="58" width="56" height="52" rx="8" class="m-pod"/><rect x="678" y="58" width="56" height="52" rx="8" class="m-pod"/></g></a>
+          <a href="#agent"><g class="m-node m-link"><rect x="168" y="203" width="130" height="44" rx="10"/><text x="233" y="230">Agent</text></g></a>
+          <a href="#downstream"><g class="m-node m-link"><rect x="348" y="203" width="130" height="44" rx="10"/><text x="413" y="230">Other jobs</text></g></a>
+          <a href="#post"><g class="m-node m-link"><rect x="560" y="203" width="130" height="44" rx="10"/><text x="625" y="230">post</text></g></a>
+          <a href="#results"><g class="m-node m-link m-cfg"><rect x="730" y="203" width="130" height="44" rx="10"/><text x="795" y="230">Result</text></g></a>
+          <text x="143" y="62" class="m-cap">triggers</text>
+          <text x="323" y="62" class="m-cap">reads</text>
+          <text x="503" y="62" class="m-cap">runs</text>
+          <text x="352" y="150" class="m-cap">runs on</text>
+          <text x="548" y="180" class="m-cap">build job:</text>
+          <text x="637" y="170" class="m-cap" text-anchor="start">then</text>
+        </svg>
+      </figure>
+
+      <div id="gBody"></div>
+
+      <section class="g-next">
+        <div>
+          <h2>Ready to fix a broken pipeline?</h2>
+          <p>Follow the learning path to mix these topics with practice scenarios, or jump straight to the scenarios.</p>
+        </div>
+        <div class="g-next-cta">
+          <a class="btn primary" href="path.html">Follow the learning path</a>
+          <a class="btn" href="scenarios.html">Browse scenarios</a>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="foot">
+    <div class="wrap">
+      <a class="brand" href="./" aria-label="PipeDraft home">
+        <svg class="logo pd-logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="4.5" cy="12" r="2.2"/><circle cx="19.5" cy="6.5" r="2.2"/><circle cx="19.5" cy="17.5" r="2.2"/><path d="M6.7 12h4.3M11 12c2.4 0 2.6-5.5 6.3-5.5M11 12c2.4 0 2.6 5.5 6.3 5.5"/></svg>
+        <span>PipeDraft</span>
+      </a>
+      <nav aria-label="Footer">
+        <a href="path.html">Learning path</a>
+        <a href="learn.html">Basics</a>
+        <a href="scenarios.html">Scenarios</a>
+        <a href="./#examples">Examples</a>
+        <a href="play.html">Playground</a>
+        <a href="https://github.com/damian-szwajkos/pipe-draft">GitHub</a>
+      </nav>
+      <div class="sib"><span>Built alongside <a href="https://damian-szwajkos.github.io/arch-draft/">ArchDraft</a>, CloudDraft and KubeDraft.</span><span class="mono">Open source · runs in your browser</span></div>
+    </div>
+  </footer>
+
+  <script type="module" src="src/site/learn.js"></script>
+</body>
+</html>

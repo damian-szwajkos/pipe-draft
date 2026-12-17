@@ -4,6 +4,8 @@
 import { evaluate, getProgress, saveProgress, recordAttempt, testContexts } from '../practice.js';
 import { SCENARIOS } from '../scenarios/index.js';
 import { CONCEPTS } from '../concepts.js';
+import { GUIDE_FOR_CONCEPT } from '../site/guide-content.js';
+import { nextAfter } from '../site/path-progress.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // `code` in brief text
@@ -71,7 +73,8 @@ export function mountPractice(api) {
   function conceptPop(id) {
     const c = id && CONCEPTS[id];
     if (!c) return '';
-    return `<div class="cpop"><b>${esc(c.title)}</b><p>${rich(c.summary)}</p><a href="${esc(c.docs)}" target="_blank" rel="noopener">Jenkins docs ${ICON.ext}</a></div>`;
+    const guide = GUIDE_FOR_CONCEPT[id];
+    return `<div class="cpop"><b>${esc(c.title)}</b><p>${rich(c.summary)}</p><span class="cpop-links">${guide ? `<a href="learn.html#${esc(guide)}" target="_blank" rel="noopener">Basics guide ${ICON.ext}</a>` : ''}<a href="${esc(c.docs)}" target="_blank" rel="noopener">Jenkins docs ${ICON.ext}</a></span></div>`;
   }
 
   function kindLabel(c) {
@@ -106,8 +109,12 @@ export function mountPractice(api) {
     const tone = ev.passed ? 'ok' : ev.score >= 50 ? 'mid' : 'low';
     const C = 2 * Math.PI * 36;
     const group = (title, list) => (list.length ? `<section><h3>${title}</h3>${list.map(row).join('')}</section>` : '');
+    // after a pass: the next step on the learning path (a topic or a scenario), else the next unpassed scenario
+    const onPath = ev.passed ? nextAfter('scenario', S.id) : null;
     const idx = SCENARIOS.findIndex((x) => x.id === S.id);
-    const next = SCENARIOS.slice(idx + 1).concat(SCENARIOS.slice(0, idx)).find((x) => !getProgress()[x.id]?.passed);
+    const nextSc = SCENARIOS.slice(idx + 1).concat(SCENARIOS.slice(0, idx)).find((x) => !getProgress()[x.id]?.passed);
+    const next = onPath ? { label: `Next on the learning path · ${onPath.info.label}`, title: onPath.info.title, href: onPath.info.href }
+      : nextSc ? { label: 'Next scenario', title: nextSc.title, href: `play.html?s=${encodeURIComponent(nextSc.id)}` } : null;
     review.innerHTML = `
       <div class="rv-head">
         <div class="ring ${tone}"><svg viewBox="0 0 84 84"><circle class="ring-bg" cx="42" cy="42" r="36"/><circle class="ring-fg" cx="42" cy="42" r="36" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - ev.score / 100)}"/></svg><div><b>${ev.score}</b><span>score</span></div></div>
@@ -117,7 +124,7 @@ export function mountPractice(api) {
           <div class="rv-btns"><button type="button" class="btn small" data-check>Re-check</button><button type="button" class="btn small" data-run>Run the test builds</button></div>
         </div>
       </div>
-      ${ev.passed && next ? `<div class="rv-next"><span>Next scenario</span><a href="play.html?s=${encodeURIComponent(next.id)}">${esc(next.title)} →</a></div>` : ''}
+      ${ev.passed && next ? `<div class="rv-next"><span>${esc(next.label)}</span><a href="${esc(next.href)}">${esc(next.title)} →</a></div>` : ''}
       ${group('Requirements', core)}
       ${group('Bonus', ev.results.filter((r) => r.category === 'bonus'))}
       ${group('Anti-patterns', anti)}
@@ -133,7 +140,7 @@ export function mountPractice(api) {
       <div class="cbody">
         <p><b>Why it matters.</b> ${rich(r.why)}</p>
         ${!r.pass ? `<p class="try"><b>Try:</b> ${rich(r.hint)}</p>` : ''}
-        ${r.concepts?.length ? `<div class="cchips">${r.concepts.map((id) => `<a class="cchip" href="${esc(CONCEPTS[id]?.docs || '#')}" target="_blank" rel="noopener">${esc(CONCEPTS[id]?.title || id)}</a>`).join('')}</div>` : ''}
+        ${r.concepts?.length ? `<div class="cchips">${r.concepts.map((id) => `<a class="cchip" href="${GUIDE_FOR_CONCEPT[id] ? `learn.html#${esc(GUIDE_FOR_CONCEPT[id])}` : esc(CONCEPTS[id]?.docs || '#')}" target="_blank" rel="noopener" title="${GUIDE_FOR_CONCEPT[id] ? 'Open in the Basics guide' : 'Jenkins docs'}">${esc(CONCEPTS[id]?.title || id)}</a>`).join('')}</div>` : ''}
       </div>
     </details>`;
   }

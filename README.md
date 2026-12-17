@@ -31,6 +31,7 @@ Then open http://localhost:5188 for the landing page, or http://localhost:5188/p
   - `def x = readJSON file: 'p.json'`, `def vars = checkout scm` and other command calls used as values parse.
 - **Engine.** Declarative semantics: the `when` evaluation order (`beforeOptions`/`beforeInput`/`beforeAgent`), "skipped due to earlier failure(s)", `skipStagesAfterUnstable`, parallel branches and `failFast`, matrix cells with excludes, stage `options { retry; timeout }`, `post` condition order and `changed`/`fixed`/`regression`, `catchError`, `warnError`, `unstable`, `input` and `credentials()`. Scripted pipelines run through the same interpreter (`node`, `stage`, `parallel`, if/for/try, methods), and each stage that never ran says why (for example "if (…) was false").
 - **Practice scenarios.** `scenarios.html` lists exercises based on real pipeline problems: a PR that deploys to production, releases from tags, leaked secrets, flaky tests, hung builds, a monorepo, slow sequential tests and a downstream hand-off. Each opens in the playground (`play.html?s=<id>`) with a brief, a starter Jenkinsfile and a test: a set of builds (push, PR, tag, failing test, manual run) that are also the run contexts. **Check my setup** simulates every build and runs the scenario's checks (requirements, bonus, anti-patterns) for a score; hints, a reference solution and progress (in this browser) as in KubeDraft.
+- **Learning path and Basics guide.** `learn.html` explains Jenkins pipelines in 18 short topics (Jenkinsfiles, multibranch, `when`, credentials, `post`, retry and timeout, parallel stages, downstream jobs ...), each with an example, the parts that matter, common mistakes and links to try it. `path.html` orders the topics and scenarios into six stages, from a first Jenkinsfile to pipelines that start each other, with progress, an "Up next" card and milestones. Concept chips in a scenario brief link to the matching topic, and a passed scenario points to the next step on the path. Same pages as KubeDraft's.
 - **Views.** A stage graph, details for each stage (its conditions, the `when` tree evaluated for this context, evaluation order, steps, post), a condition matrix of stages × contexts, a Jenkins-style console log, and line coverage in the editor gutter.
 
 ## Layout
@@ -50,6 +51,7 @@ Then open http://localhost:5188 for the landing page, or http://localhost:5188/p
 | `src/examples.js` | Example Jenkinsfiles with their own contexts |
 | `src/practice.js`, `src/scenarios/`, `src/concepts.js` | Practice scenarios: the scenario format, the test runner and the check context, scoring and progress; one file per scenario; the concept glossary |
 | `scenarios.html`, `src/site/catalog.js`, `src/ui/practice-ui.js` | Scenario catalog (search, level and industry filters) and practice mode in the playground (Brief and Review tabs, hints, reference) |
+| `learn.html`, `path.html`, `src/site/guide-content.js`, `path-content.js`, `path-progress.js`, `learn.js`, `path.js` | Basics guide and learning path: topic content, the path's stages, progress in this browser |
 
 ## Limits
 
